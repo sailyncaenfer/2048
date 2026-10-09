@@ -801,17 +801,62 @@
       return state.mods.extrovert;
   }
 
+  // Snaps the grid and the tiles layer to whole pixels. With fluid 1fr tracks
+  // the cell size is fractional; the browser pixel-snaps painted backgrounds
+  // but not transformed (composited) tiles, so the two disagree by up to a
+  // pixel and the error grows toward the bottom-right. Using an integer cell
+  // size and an integer origin makes both land on identical pixels.
+  let lastLayoutKey = "";
+  let gridCell = 0;
+  function layoutBoard(){
+    const sq = document.getElementById("boardSquare");
+    const PAD = 12;
+    const w = sq.clientWidth, h = sq.clientHeight;
+    const inner = Math.min(w, h) - PAD*2;
+    const cell = Math.max(0, Math.floor((inner - GAP*(SIZE-1)) / SIZE));
+    const size = cell*SIZE + GAP*(SIZE-1);
+    const rect = sq.getBoundingClientRect();
+    // centre the grid in the leftover space, then nudge the origin onto a
+    // whole device pixel so cells and tiles share the same pixel grid
+    const dpr = window.devicePixelRatio || 1;
+    let left = PAD + Math.floor((w - PAD*2 - size) / 2);
+    let top  = PAD + Math.floor((h - PAD*2 - size) / 2);
+    left += (Math.round((rect.left + left) * dpr) / dpr) - (rect.left + left);
+    top  += (Math.round((rect.top  + top)  * dpr) / dpr) - (rect.top  + top);
+    const key = [size, left.toFixed(3), top.toFixed(3)].join("|");
+    gridCell = cell;
+    if (key === lastLayoutKey) return;
+    lastLayoutKey = key;
+    for (const el of [cellGridEl, tilesLayerEl]){
+      el.style.inset = "auto";
+      el.style.left = left + "px";
+      el.style.top = top + "px";
+      el.style.width = size + "px";
+      el.style.height = size + "px";
+    }
+  }
+
+  function measureGrid(){
+    layoutBoard();
+    const cell = gridCell + "px";
+    const pos = (r,c) => ({
+      x: (c*(gridCell+GAP)) + "px",
+      y: (r*(gridCell+GAP)) + "px"
+    });
+    return { cell, pos };
+  }
+
   // Briefly rings the given cell to call out a teleport swap.
   function spawnExtrovertGlow(r, c){
-    const total = tilesLayerEl.clientWidth || tilesLayerEl.offsetWidth || 0;
-    const cell = Math.max(0, (total - GAP*(SIZE-1)) / SIZE);
-    const x = c*(cell+GAP), y = r*(cell+GAP);
+    const g = measureGrid();
+    const cell = g.cell;
+    const {x, y} = g.pos(r, c);
 
     const glow = document.createElement("div");
     glow.className = "extrovert-glow";
-    glow.style.width = cell + "px";
-    glow.style.height = cell + "px";
-    glow.style.transform = `translate(${x}px, ${y}px)`;
+    glow.style.width = cell;
+    glow.style.height = cell;
+    glow.style.transform = `translate(${x}, ${y})`;
     tilesLayerEl.appendChild(glow);
     setTimeout(() => glow.remove(), 650);
   }
@@ -1493,18 +1538,57 @@
     }
   }
 
-  // Timing for the slide/merge sequence. Tiles slide into place first;
-  // only once they've arrived does a merge "pop" (or a consumed tile's
-  // fade) play, so merges read as two tiles landing on top of each other
-  // before resolving into the new value -- rather than everything
-  // happening simultaneously.
-  const SLIDE_MS = 150;
-  const POP_MS = 120;
-  const FADE_MS = 100;
+  // Animation timing, matching the reference 2048 project:
+  //  - tiles slide with a 100ms ease-in-out transform transition
+  //  - a merge plays AFTER the slide: the two tiles arrive under each other,
+  //    then the merged tile pops scale 0 -> 1.2 -> 1 over 200ms (ease)
+  const SLIDE_MS = 100;
+  const SLIDE_EASE = "ease-in-out";
+  const POP_MS = 200;
+  //  - a newly spawned tile waits for the slide (100ms), then fades/scales
+  //    in from 0 over 200ms (ease)
+  const APPEAR_MS = 200;
+
+  // Merged-away / removed tiles that are still playing their exit animation.
+  const dyingEls = new Set();
+
+  // Instantly completes whatever animation is still playing: pending merge
+  // content swaps are applied, pop/appear animations are dropped, tiles snap
+  // to their final cells and leftover merged-away tiles are removed. Called
+  // at the start of every render so a new move skips the previous animation.
+  function finishAnimations(){
+    for (const el of tileEls.values()){
+      if (el._pulseTimeout){
+        clearTimeout(el._pulseTimeout);
+        el._pulseTimeout = null;
+      }
+      if (el._pendingSwap){
+        const swap = el._pendingSwap;
+        el._pendingSwap = null;
+        swap();
+      }
+      if (el._popAnim){
+        el._popAnim.cancel();
+        el._popAnim = null;
+      }
+      el.style.transition = "none"; // cancels any running slide transition
+    }
+    for (const el of dyingEls){
+      if (el._removeTimeout){
+        clearTimeout(el._removeTimeout);
+        el._removeTimeout = null;
+      }
+      el.remove();
+    }
+    dyingEls.clear();
+    void tilesLayerEl.offsetWidth; // commit the snap before the next render
+  }
 
   function renderTiles(animate){
-    const total = tilesLayerEl.clientWidth || tilesLayerEl.offsetWidth || 0;
-    const cell = Math.max(0, (total - GAP*(SIZE-1)) / SIZE);
+    finishAnimations();
+
+    const grid = measureGrid();
+    const cell = grid.cell;
 
     const showAll = !state.mods.invisible || state.moveCount === 0 || state.gameOver;
     const visibleSet = new Set(state.spawnLocs);
@@ -1533,7 +1617,7 @@
         // to memorize each move.
         if (!showAll && !isMagic && !visibleSet.has(loc)) continue;
 
-        const x = c*(cell+GAP), y = r*(cell+GAP);
+        const {x, y} = grid.pos(r, c);
         targetPos.set(cellData.id, {x, y});
 
         let el = tileEls.get(cellData.id);
@@ -1554,9 +1638,13 @@
           clearTimeout(el._pulseTimeout);
           el._pulseTimeout = null;
         }
+        if (el._popAnim){
+          el._popAnim.cancel();
+          el._popAnim = null;
+        }
 
-        el.style.width = cell + "px";
-        el.style.height = cell + "px";
+        el.style.width = cell;
+        el.style.height = cell;
 
         el.style.display = "flex";
         el.style.alignItems = "center";
@@ -1565,38 +1653,50 @@
         el.style.boxSizing = "border-box";
         el.style.textAlign = "center";
 
-        styleTileContent(el, cellData, isMagic, magicVal);
+        // A merged tile keeps showing its OLD value while it slides; the new
+        // (doubled) value only appears when the pop starts.
+        const prevValue = isNew ? NaN : Number(el.dataset.value);
+        const valueChanged = !isNew && !Number.isNaN(prevValue) && prevValue !== cellData.value;
+        const deferContent = valueChanged && animate;
+        if (!deferContent) styleTileContent(el, cellData, isMagic, magicVal);
 
         if (isNew){
+          // Sit in the final cell immediately, invisible, and appear after
+          // the slide has finished (animation-delay + backwards fill).
           el.style.transition = "none";
-          el.style.transform = `translate(${x}px, ${y}px) scale(${animate ? 0.3 : 1})`;
-          el.style.opacity = animate ? "0" : "1";
-          void el.offsetWidth; // force reflow so the "from" state is committed
-          el.style.transition = animate ? "transform .16s ease-out, opacity .16s ease-out" : "none";
-          el.style.transform = `translate(${x}px, ${y}px) scale(1)`;
           el.style.opacity = "1";
+          el.style.transform = `translate(${x}, ${y}) scale(1)`;
+          if (animate){
+            const base = `translate(${x}, ${y})`;
+            el._popAnim = el.animate([
+              { opacity: 0, transform: `${base} scale(0)` },
+              { opacity: 1, transform: `${base} scale(1)` }
+            ], { duration: APPEAR_MS, delay: SLIDE_MS, easing: "ease", fill: "backwards" });
+            el._popAnim.onfinish = () => { el._popAnim = null; };
+          }
         } else {
-          const prevValue = Number(el.dataset.value);
-          const valueChanged = !Number.isNaN(prevValue) && prevValue !== cellData.value;
           el.style.zIndex = valueChanged ? "2" : "1";
           el.style.opacity = "1";
-          if (valueChanged && animate){
-            // Slide to the merged cell first, at the same speed as every
-            // other tile, staying at scale 1 so it looks like it's simply
-            // arriving. Only once it lands does the new, doubled tile pop.
-            el.style.transition = `transform ${SLIDE_MS}ms ease`;
-            el.style.transform = `translate(${x}px, ${y}px) scale(1)`;
+          if (deferContent){
+            // Slide into the merge cell, then pop in with the new value.
+            el.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
+            el.style.transform = `translate(${x}, ${y}) scale(1)`;
+            el._pendingSwap = () => styleTileContent(el, cellData, isMagic, magicVal);
             el._pulseTimeout = setTimeout(() => {
-              el.style.transition = `transform ${POP_MS}ms ease`;
-              el.style.transform = `translate(${x}px, ${y}px) scale(1.18)`;
-              el._pulseTimeout = setTimeout(() => {
-                el.style.transform = `translate(${x}px, ${y}px) scale(1)`;
-                el._pulseTimeout = null;
-              }, POP_MS);
+              el._pulseTimeout = null;
+              el._pendingSwap = null;
+              styleTileContent(el, cellData, isMagic, magicVal);
+              const base = `translate(${x}, ${y})`;
+              el._popAnim = el.animate([
+                { transform: `${base} scale(0)` },
+                { transform: `${base} scale(1.2)`, offset: 0.5 },
+                { transform: `${base} scale(1)` }
+              ], { duration: POP_MS, easing: "ease" });
+              el._popAnim.onfinish = () => { el._popAnim = null; };
             }, SLIDE_MS);
           } else {
-            el.style.transition = animate ? `transform ${SLIDE_MS}ms ease` : "none";
-            el.style.transform = `translate(${x}px, ${y}px) scale(1)`;
+            el.style.transition = animate ? `transform ${SLIDE_MS}ms ${SLIDE_EASE}` : "none";
+            el.style.transform = `translate(${x}, ${y}) scale(1)`;
           }
         }
 
@@ -1618,23 +1718,28 @@
       const target = survivorId !== undefined ? targetPos.get(survivorId) : null;
 
       if (animate && target){
-        // This tile was merged away: slide it on top of the tile it merged
-        // into (same timing as a normal move), then let it disappear right
-        // as the survivor pops, so the two visually collapse into one.
+        // Merged-away tile: slide under the survivor, stay visible while the
+        // merged tile pops over it, then clean up once the pop is done.
         el.style.zIndex = "1";
-        el.style.transition = `transform ${SLIDE_MS}ms ease`;
-        el.style.transform = `translate(${target.x}px, ${target.y}px) scale(1)`;
-        setTimeout(() => {
-          el.style.transition = `opacity ${FADE_MS}ms ease`;
-          el.style.opacity = "0";
-          setTimeout(() => el.remove(), FADE_MS);
-        }, SLIDE_MS);
+        el.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
+        el.style.transform = `translate(${target.x}, ${target.y}) scale(1)`;
+        dyingEls.add(el);
+        el._removeTimeout = setTimeout(() => {
+          el._removeTimeout = null;
+          dyingEls.delete(el);
+          el.remove();
+        }, SLIDE_MS + POP_MS);
       } else if (animate){
         const curTransform = el.style.transform || "";
         el.style.transition = "opacity .15s ease, transform .15s ease";
         el.style.opacity = "0";
         el.style.transform = curTransform.replace(/scale\([^)]*\)/, "").trim() + " scale(0.6)";
-        setTimeout(() => el.remove(), 160);
+        dyingEls.add(el);
+        el._removeTimeout = setTimeout(() => {
+          el._removeTimeout = null;
+          dyingEls.delete(el);
+          el.remove();
+        }, 160);
       } else {
         el.remove();
       }
@@ -1901,7 +2006,16 @@
       .join("");
   }
 
+  // Tab title: "2048 +GRVL" when mods are on (abbreviations in mods-menu
+  // order), otherwise the page's original title.
+  const BASE_TAB_TITLE = document.title;
+  function updateTabTitle(){
+    const abbrs = MODS.filter(m => state.mods[m.key]).map(m => m.abbr).join("");
+    document.title = abbrs ? "2048 +" + abbrs : BASE_TAB_TITLE;
+  }
+
   function renderModChips(){
+    updateTabTitle();
     activeModsRow.innerHTML = "";
     if (state.chaosMode){
       const chaosChip = document.createElement("span");
@@ -1962,6 +2076,9 @@
 
   // reposition tiles (no animation) if the layout size changes
   window.addEventListener("resize", () => renderTiles(false));
+  if (window.ResizeObserver){
+    new ResizeObserver(() => renderTiles(false)).observe(document.getElementById("boardSquare"));
+  }
 
   // ---------- input ----------
   const KEY_DIR = {

@@ -642,13 +642,11 @@ button.pill.secondary.active {
 }
 
 .board {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  aspect-ratio: 1 / 1;
+  position: absolute;
+  inset: 12px; /* identical box to .tiles-layer */
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1127,8 +1125,8 @@ button.pill.secondary.active {
 
 .mini-board {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: 4px;
   width: 148px;
   aspect-ratio: 1 / 1;
