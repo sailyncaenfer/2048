@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>2048 with like mods or smth</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="loss-flash" id="lossFlash"></div>
+<div class="app">
+  <header class="title">
+    <div class="header-top-row">
+      <button class="info-btn" id="infoBtn" type="button" aria-label="Open board info and statistics">
+        <span class="info-icon">i</span>
+      </button>
+      <button class="settings-btn" id="settingsBtn" type="button" aria-label="Open mods and settings">
+        <span class="gear">&#9881;</span> Mods &amp; Settings
+      </button>
+    </div>
+    <h1 id="titleH1">2048 <span style="font-weight:400; font-size:0.55em; color:rgb(140,128,112);"></span></h1>
+    <p>2048 with like mods and stuff idk</p>
+  </header>
+
+  <div class="board-column">
+    <div class="hud">
+      <div class="active-mods" id="activeModsRow"></div>
+      <div class="scorebar">
+        <div class="score-box"><div class="label">Best</div><div class="value" id="bestVal">0</div></div>
+        <div class="score-box"><div class="label">Score</div><div class="value" id="scoreVal">0</div></div>
+        <div class="score-box"><div class="label">Moves</div><div class="value" id="movesVal">0</div></div>
+      </div>
+    </div>
+    <div class="board-wrap" id="boardWrap">
+      <div class="board-square" id="boardSquare">
+        <div class="board" id="cellGrid"></div>
+        <div class="tiles-layer" id="tilesLayer"></div>
+        <div class="lockout-glow lockout-glow--left" id="lockoutGlowLeft"></div>
+        <div class="lockout-glow lockout-glow--right" id="lockoutGlowRight"></div>
+        <div class="lockout-glow lockout-glow--up" id="lockoutGlowUp"></div>
+        <div class="lockout-glow lockout-glow--down" id="lockoutGlowDown"></div>
+        <div class="drunk-glow drunk-glow--left" id="drunkGlowLeft"></div>
+        <div class="drunk-glow drunk-glow--right" id="drunkGlowRight"></div>
+        <div class="drunk-glow drunk-glow--up" id="drunkGlowUp"></div>
+        <div class="drunk-glow drunk-glow--down" id="drunkGlowDown"></div>
+        <div class="doubledown-glow doubledown-glow--left" id="doubledownGlowLeft"></div>
+        <div class="doubledown-glow doubledown-glow--right" id="doubledownGlowRight"></div>
+        <div class="doubledown-glow doubledown-glow--up" id="doubledownGlowUp"></div>
+        <div class="doubledown-glow doubledown-glow--down" id="doubledownGlowDown"></div>
+        <div class="tap-zone tap-zone--up" id="tapZoneUp"></div>
+        <div class="tap-zone tap-zone--down" id="tapZoneDown"></div>
+        <div class="tap-zone tap-zone--left" id="tapZoneLeft"></div>
+        <div class="tap-zone tap-zone--right" id="tapZoneRight"></div>
+        <button class="eye-btn" id="eyeBtn" type="button" hidden aria-label="Hold to reveal the real tile values">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <div class="magic-log" id="magicLog">
+        <h4>Merged Tiles</h4>
+        <div class="log-list" id="magicLogList">
+          <p class="log-empty">No merges yet.</p>
+        </div>
+      </div>
+      <div class="extrovert-log" id="extrovertLog">
+        <h4>Extrovert Tracker</h4>
+        <div class="log-list" id="extrovertLogList">
+          <p class="log-empty">Tracking the largest tile&hellip;</p>
+        </div>
+      </div>
+      <div class="overlay" id="overlay">
+        <div class="overlay-window">
+          <button class="overlay-close" id="overlayClose" type="button" aria-label="Close">&times;</button>
+          <h2 id="overlayTitle">Game Over</h2>
+          <p id="overlaySub">No more moves left on the board.</p>
+          <div class="buttons">
+            <button class="pill" id="overlayRestart">Try Again</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button class="pill" id="newGameBtn">New Game</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="confirmRestartOverlay">
+    <div class="overlay-window">
+      <button class="overlay-close" id="confirmRestartClose" type="button" aria-label="Close">&times;</button>
+      <h2>Restart Game?</h2>
+      <p>Your current board and score will be lost.</p>
+      <div class="buttons">
+        <button class="pill secondary" id="confirmRestartCancel" type="button">Cancel</button>
+        <button class="pill" id="confirmRestartConfirm" type="button">Restart</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Mods and settings">
+      <div class="modal-header">
+        <h2>Mods &amp; Settings</h2>
+        <button class="modal-close" id="modalClose" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-tabs" id="modalTabs">
+        <button class="modal-tab-btn active" data-tab="mods" type="button">Mods</button>
+        <button class="modal-tab-btn" data-tab="settings" type="button">Settings</button>
+        <button class="modal-tab-btn" data-tab="theme" type="button">Theme</button>
+      </div>
+      <div class="modal-body">
+        <section class="tab-panel" data-panel="mods">
+          <section class="mods-section">
+            <h3>Mods</h3>
+            <div id="modList" class="mod-grid"></div>
+            <div class="chaos-level-section" id="chaosLevelSection" hidden>
+              <h4>Chaos Level</h4>
+              <p class="sub">How many mods Chaos Mode keeps active at once. Each active mod has its own 10% chance per move to swap to a different one.</p>
+              <div class="segmented" id="chaosLevelSegment">
+                <button class="seg-btn" data-val="1" type="button">1</button>
+                <button class="seg-btn" data-val="2" type="button">2</button>
+                <button class="seg-btn" data-val="3" type="button">3</button>
+                <button class="seg-btn" data-val="4" type="button">4</button>
+                <button class="seg-btn" data-val="5" type="button">5</button>
+              </div>
+            </div>
+            <div class="mod-desc-panel" id="modDescPanel">
+              <p class="mod-desc-empty">Select a mod to see its description.</p>
+            </div>
+            <button class="pill secondary" id="resetModsBtn" type="button">Clear Mods</button>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="settings" hidden>
+          <section class="anim-section">
+            <h3>Animation</h3>
+            <div class="segmented" id="animSegment">
+              <button class="seg-btn" data-val="on" type="button">Animated</button>
+              <button class="seg-btn" data-val="off" type="button">Instant</button>
+            </div>
+          </section>
+
+          <section class="theme-section">
+            <h3>Theme</h3>
+            <div class="segmented" id="themeSegment">
+              <button class="seg-btn" data-val="light" type="button">Light Mode</button>
+              <button class="seg-btn" data-val="dark" type="button">Dark Mode</button>
+            </div>
+          </section>
+
+          <section class="tap-controls-section">
+            <h3>Tap Controls</h3>
+            <div class="segmented" id="tapControlsSegment">
+              <button class="seg-btn" data-val="on" type="button">On</button>
+              <button class="seg-btn" data-val="off" type="button">Off</button>
+            </div>
+          </section>
+
+          <section class="confirm-restart-section">
+            <h3>Confirm Restart</h3>
+            <div class="segmented" id="confirmRestartSegment">
+              <button class="seg-btn" data-val="on" type="button">On</button>
+              <button class="seg-btn" data-val="off" type="button">Off</button>
+            </div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="theme" hidden>
+          <section class="theme-tab-section">
+            <h3>Tile Theme</h3>
+            <p class="sub">Upload a .vth theme file to recolor the tiles. Themes can define separate colors (and optional glow) for Light and Dark mode.</p>
+            <div class="theme-upload-row">
+              <label class="pill theme-file-label" for="vthFileInput">Import .vth Theme</label>
+              <input type="file" id="vthFileInput" accept=".vth,.json,application/json">
+              <button class="pill secondary" id="exportThemeBtn" type="button">Export Theme</button>
+              <button class="pill secondary" id="resetThemeBtn" type="button">Reset to Default</button>
+            </div>
+            <p class="theme-status" id="themeStatus">Using default theme.</p>
+
+            <div class="theme-preview">
+              <div class="theme-preview-row">
+                <h4 class="theme-preview-title">Light Mode Preview — tap a tile to customize it</h4>
+                <div class="theme-swatch-grid" id="themeSwatchLight"></div>
+              </div>
+              <div class="theme-preview-row">
+                <h4 class="theme-preview-title">Dark Mode Preview — tap a tile to customize it</h4>
+                <div class="theme-swatch-grid" id="themeSwatchDark"></div>
+              </div>
+            </div>
+
+            <div class="theme-editor" id="themeEditor" hidden>
+              <h4 id="themeEditorTitle">Editing tile</h4>
+              <label class="theme-editor-field">
+                <span>Display text</span>
+                <input type="text" id="editTileText" maxlength="24">
+              </label>
+              <label class="theme-editor-field">
+                <span>Background</span>
+                <input type="text" id="editTileBg" placeholder="#rrggbb or rgb(...)">
+              </label>
+              <label class="theme-editor-field">
+                <span>Text color</span>
+                <input type="text" id="editTileFg" placeholder="#rrggbb or rgb(...)">
+              </label>
+              <label class="theme-editor-field">
+                <span>Glow color</span>
+                <input type="text" id="editTileShadow" placeholder="#rrggbbaa or rgba(...)">
+              </label>
+              <label class="theme-editor-field">
+                <span>Outline color</span>
+                <input type="text" id="editTileOutline" placeholder="#rrggbbaa or rgba(...)">
+              </label>
+              <div class="theme-editor-actions">
+                <button class="pill secondary" id="editClearBtn" type="button">Revert to Default</button>
+                <button class="pill" id="editCancelBtn" type="button">Done</button>
+              </div>
+            </div>
+          </section>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="infoModalOverlay">
+    <div class="modal info-modal" role="dialog" aria-modal="true" aria-label="Board info and statistics">
+      <div class="modal-header">
+        <h2>Board Info</h2>
+        <button class="modal-close" id="infoModalClose" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <section class="info-section">
+          <h3>Board State</h3>
+          <div class="mini-board" id="miniBoard"></div>
+        </section>
+
+        <section class="info-section">
+          <h3>Spawns</h3>
+          <div class="stat-grid" id="statGridSpawns"></div>
+        </section>
+
+        <section class="info-section">
+          <h3>Moves</h3>
+          <div class="stat-grid" id="statGridDirs"></div>
+        </section>
+
+        <section class="info-section">
+          <h3>Expected Score</h3>
+          <div class="stat-grid" id="statGridScore"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="adversarial_engine.js"></script>
+  <script src="script.js"></script>
+</div>
+</body>
+</html>

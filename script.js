@@ -34,7 +34,7 @@
     { key:"sloth",      name:"Sloth",     abbr:"SL", accent:"rgb(120, 100, 60)",
       desc:"Tiles only move one cell at a time.", incompatibleWith:["gravity"] },
     { key:"invisible",  name:"Invisible", abbr:"IV", accent:"rgb(150,140,140)",
-      desc:"Only newly spawned tiles are shown.", incompatibleWith:["offset"] },
+      desc:"Only newly spawned tiles are shown." },
     { key:"coinflip",   name:"Coin Flip", abbr:"CF", accent:"rgb(212,175,55)",
       desc:"Spawnable tiles are equally likely to spawn.", incompatibleWith:["expert"] },
     { key:"greed",      name:"Greed",     abbr:"GD", accent:"rgb(60, 160, 80)",
@@ -47,16 +47,16 @@
       desc:"If the biggest tile sits in the same spot for 7 moves, it swaps with the tile in a fixed spot toward the center." },
     { key:"drunk",      name:"Drunk",     abbr:"DR", accent:"rgb(66, 133, 244)",
       desc:"You can't move in the same direction twice in a row." },
-    { key:"doubledown", name:"Double Down", abbr:"DD", accent:"rgb(56, 255, 109)",
+    { key:"doubledown", name:"Double Down", abbr:"DD", accent:"#38ff6d",
       desc:"You can't move opposite your previous move." },
     { key:"lockout",    name:"Lockout",   abbr:"LO", accent:"rgb(255, 79, 79)",
       desc:"A random direction is disabled every move." },
-    { key:"offset",     name:"Offset",    abbr:"OS", accent:"rgb(139, 92, 246)",
-      desc:"Each tile is shown as its real value, the one above, or the one below. Re-rolled on every spawn and merge.", incompatibleWith:["invisible"] },
     { key:"clingy",     name:"Clingy",    abbr:"CL", accent:"rgb(255, 105, 180)",
       desc:"New tiles spawn as close as possible to your big tiles." },
     { key:"expert",     name:"Expert",    abbr:"EX", accent:"rgb(139, 0, 0)",
       desc:"Tiles are spawned to your disadvantage.", incompatibleWith:["coinflip"] },
+    { key:"offset",     name:"Offset",    abbr:"OS", accent:"rgb(0, 188, 212)",
+      desc:"Each tile is shown as its real value, the one above, or the one below. Re-rolled on every spawn and merge." },
     { key:"magician",   name:"Magician",  abbr:"MG", accent:"rgb(169, 54, 160)",
       desc:"Making the same merge twice spawns a temporary unmergeable block. Make unique merges to make it vanish." },
   ];
@@ -166,6 +166,7 @@
     if (!data || !Array.isArray(data.board)) return false;
 
     restoringSave = true;
+    revealReal = false;
 
     state.board = data.board.map(row => row.map(cell => copyCell(cell)));
     state.magicCounter = Array.isArray(data.magicCounter) ? data.magicCounter : emptyGrid(0);
@@ -495,17 +496,23 @@
   }
 
   // ---------- Offset mod ----------
+  const OFFSET_FADE_MS = 250;   // fade out / fade in time when displayed values change
+  let revealReal = false;       // true while the eye button is held/hovered after a loss
+  let fadeNext = false;         // next renderTiles() should crossfade tiles whose shown value changed
+
   // Each tile carries a hidden `off` of -1, 0 or +1: it is DISPLAYED as
   // value * 2^off. Purely cosmetic - merging, scoring and every other mod
   // still use the real value. The roll is redone whenever a tile spawns or
   // is the result of a merge.
   //   - A 2 is never shown as a 1, and 131072+ is never shown one step up.
   //   - Freshly spawned 2s and 4s are only ever shown as a 2 or a 4.
+  //   - Freshly spawned 8s (Greed) are only ever shown as a 4 or an 8.
   function rollOffset(value, isSpawn){
     if (!(value >= 2)) return 0;               // obstacle / magic sentinels
     let opts = [-1, 0, 1];
     if (isSpawn && value === 2) opts = [0, 1];
     else if (isSpawn && value === 4) opts = [-1, 0];
+    else if (isSpawn && value === 8) opts = [-1, 0];   // Greed's spawned 8s: shown as 4 or 8, never 16
     else if (value === 2) opts = [0, 1];
     else if (value >= 131072) opts = [-1, 0];
     return opts[Math.floor(Math.random() * opts.length)];
@@ -529,7 +536,7 @@
   // The number a tile should be drawn as. Tiles without a roll yet (older
   // saves, Chaos Mode switching Offset in mid-game, setBoard) get one lazily.
   function displayValue(cell){
-    if (!cell || !state.mods.offset || !(cell.value >= 2)) return cell ? cell.value : 0;
+    if (!cell || !state.mods.offset || revealReal || !(cell.value >= 2)) return cell ? cell.value : 0;
     if (typeof cell.off !== "number") cell.off = rollOffset(cell.value, false);
     return cell.off < 0 ? cell.value / 2 : (cell.off > 0 ? cell.value * 2 : cell.value);
   }
@@ -555,6 +562,7 @@
 
   // ---------- game setup ----------
   function newGame(){
+    revealReal = false;
     if (state.chaosMode){
       state.chaosActiveMods.forEach(key => {
         if (key === "blocked") removeBlockedTiles();
@@ -1047,6 +1055,7 @@
 
     const current = state.chaosActiveMods.slice();
     let blockedNewlyAdded = false;
+    const hadOffset = !!state.mods.offset;
 
     for (let i = 0; i < current.length; i++){
       if (Math.random() >= 0.10) continue;
@@ -1067,6 +1076,7 @@
     }
 
     state.chaosActiveMods = current;
+    if (hadOffset !== !!state.mods.offset) fadeNext = true; // Offset just switched on/off: fade the tiles' displayed values
     return blockedNewlyAdded;
   }
 
@@ -1372,6 +1382,7 @@
 
   // ---------- rendering ----------
   const cellGridEl = document.getElementById("cellGrid");
+  const eyeBtnEl = document.getElementById("eyeBtn");
   const tilesLayerEl = document.getElementById("tilesLayer");
   const scoreValEl = document.getElementById("scoreVal");
   const bestValEl = document.getElementById("bestVal");
@@ -1627,6 +1638,16 @@
         el._popAnim.cancel();
         el._popAnim = null;
       }
+      if (el._fadeAnim){
+        el._fadeAnim.onfinish = null;
+        el._fadeAnim.cancel();
+        el._fadeAnim = null;
+      }
+      if (el._fadeSwap){
+        const sw = el._fadeSwap;
+        el._fadeSwap = null;
+        sw();
+      }
       el.style.transition = "none"; // cancels any running slide transition
     }
     for (const el of dyingEls){
@@ -1640,8 +1661,29 @@
     void tilesLayerEl.offsetWidth; // commit the snap before the next render
   }
 
+  // Fades a tile out, swaps its content (new displayed value / colors) while
+  // it is invisible, then fades it back in. Used by Offset when its display
+  // changes without the tile itself changing (Chaos Mode toggling Offset, or
+  // the post-loss eye button revealing the real values).
+  function fadeSwapTile(el, swapFn){
+    el._fadeSwap = swapFn;
+    el._fadeAnim = el.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: OFFSET_FADE_MS, easing: "ease", fill: "forwards" });
+    el._fadeAnim.onfinish = () => {
+      el._fadeAnim.cancel(); // drop the forwards-fill so the fade-in isn't overridden
+      const sw = el._fadeSwap;
+      el._fadeSwap = null;
+      if (sw) sw();
+      el._fadeAnim = el.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: OFFSET_FADE_MS, easing: "ease" });
+      el._fadeAnim.onfinish = () => { el._fadeAnim = null; };
+    };
+  }
+
   function renderTiles(animate){
     finishAnimations();
+    const doFade = fadeNext && animate;
+    fadeNext = false;
 
     const grid = measureGrid();
     const cell = grid.cell;
@@ -1714,7 +1756,16 @@
         const prevValue = isNew ? NaN : Number(el.dataset.value);
         const valueChanged = !isNew && !Number.isNaN(prevValue) && prevValue !== cellData.value;
         const deferContent = valueChanged && animate;
-        if (!deferContent) styleTileContent(el, cellData, isMagic, magicVal);
+        const shownNow = displayValue(cellData);
+        const shownBefore = el.dataset.shown;
+        const wantFade = doFade && !isNew && !deferContent && !isMagic && cellData.value > 1 &&
+                         shownBefore !== undefined && Number(shownBefore) !== shownNow;
+        if (wantFade){
+          fadeSwapTile(el, () => styleTileContent(el, cellData, isMagic, magicVal));
+        } else if (!deferContent){
+          styleTileContent(el, cellData, isMagic, magicVal);
+        }
+        el.dataset.shown = String(shownNow);
 
         if (isNew){
           // Sit in the final cell immediately, invisible, and appear after
@@ -1803,6 +1854,10 @@
   }
 
   function render(){
+    const eyeOn = !!(state.gameOver && state.mods.offset);
+    if (!eyeOn){ revealReal = false; eyeBtnEl.classList.remove("holding"); }
+    eyeBtnEl.hidden = !eyeOn;
+
     scoreValEl.textContent = state.score;
     bestValEl.textContent = state.best;
     movesValEl.textContent = state.moveCount;
@@ -2721,6 +2776,29 @@
       render();
       saveGame();
     };
+
+  // ---------- Offset: reveal real values after a loss ----------
+  // Hover (mouse) or press-and-hold (touch) the eye to see the real values;
+  // moving off / releasing fades back to the Offset display.
+  function setReveal(on){
+    if (!(state.gameOver && state.mods.offset)) on = false;
+    if (revealReal === on) return;
+    revealReal = on;
+    fadeNext = true;
+    eyeBtnEl.classList.toggle("holding", on);
+    render();
+  }
+  eyeBtnEl.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") setReveal(true); });
+  eyeBtnEl.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") setReveal(false); });
+  eyeBtnEl.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); setReveal(true); });
+  ["pointerup", "pointercancel"].forEach(t => {
+    eyeBtnEl.addEventListener(t, (e) => { if (e.pointerType !== "mouse") setReveal(false); });
+  });
+  ["touchstart", "touchend", "touchmove"].forEach(t => {
+    eyeBtnEl.addEventListener(t, (e) => e.stopPropagation(), { passive: true }); // keep the board's swipe handler out of it
+  });
+  eyeBtnEl.addEventListener("contextmenu", (e) => e.preventDefault()); // no long-press menu on mobile
+  window.addEventListener("blur", () => setReveal(false));
 
   // ---------- boot ----------
   syncModCards();
