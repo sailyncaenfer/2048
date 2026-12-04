@@ -1558,6 +1558,6 @@ button.pill.secondary.active {
 .eye-btn[hidden] { display: none; }
 .eye-btn:hover,
 .eye-btn.holding {
-  background: rgb(0, 188, 212);
+  background: #8B5CF6;
   transform: scale(1.1);
 }
