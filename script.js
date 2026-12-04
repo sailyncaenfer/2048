@@ -34,7 +34,7 @@
     { key:"sloth",      name:"Sloth",     abbr:"SL", accent:"rgb(120, 100, 60)",
       desc:"Tiles only move one cell at a time.", incompatibleWith:["gravity"] },
     { key:"invisible",  name:"Invisible", abbr:"IV", accent:"rgb(150,140,140)",
-      desc:"Only newly spawned tiles are shown." },
+      desc:"Only newly spawned tiles are shown.", incompatibleWith:["offset"] },
     { key:"coinflip",   name:"Coin Flip", abbr:"CF", accent:"rgb(212,175,55)",
       desc:"Spawnable tiles are equally likely to spawn.", incompatibleWith:["expert"] },
     { key:"greed",      name:"Greed",     abbr:"GD", accent:"rgb(60, 160, 80)",
@@ -47,10 +47,12 @@
       desc:"If the biggest tile sits in the same spot for 7 moves, it swaps with the tile in a fixed spot toward the center." },
     { key:"drunk",      name:"Drunk",     abbr:"DR", accent:"rgb(66, 133, 244)",
       desc:"You can't move in the same direction twice in a row." },
-    { key:"doubledown", name:"Double Down", abbr:"DD", accent:"#38ff6d",
+    { key:"doubledown", name:"Double Down", abbr:"DD", accent:"rgb(56, 255, 109)",
       desc:"You can't move opposite your previous move." },
     { key:"lockout",    name:"Lockout",   abbr:"LO", accent:"rgb(255, 79, 79)",
       desc:"A random direction is disabled every move." },
+    { key:"offset",     name:"Offset",    abbr:"OS", accent:"rgb(139, 92, 246)",
+      desc:"Each tile is shown as its real value, the one above, or the one below. Re-rolled on every spawn and merge.", incompatibleWith:["invisible"] },
     { key:"clingy",     name:"Clingy",    abbr:"CL", accent:"rgb(255, 105, 180)",
       desc:"New tiles spawn as close as possible to your big tiles." },
     { key:"expert",     name:"Expert",    abbr:"EX", accent:"rgb(139, 0, 0)",
@@ -86,7 +88,7 @@
     theme: "light",
     lockedDir: null, // direction disabled this turn while Lockout is active
     lastMoveDir: null, // direction of the last move that actually changed the board, disabled this turn while Drunk is active
-    mods: { gravity:false, invisible:false, magician:false, volatile:false, blocked:false, touch:false, coinflip:false, lockout:false, extrovert:false, expert:false, greed:false, sloth:false, shy:false, clingy:false, drunk:false, doubledown:false, impatient:false },
+    mods: { gravity:false, invisible:false, magician:false, volatile:false, blocked:false, touch:false, coinflip:false, lockout:false, extrovert:false, expert:false, greed:false, sloth:false, shy:false, clingy:false, drunk:false, doubledown:false, impatient:false, offset:false },
     chaosMode: false,     // true once the "chaos" cheat code has been typed in the mods menu
     chaosLevel: 1,         // how many mods Chaos Mode keeps active at once (1-5)
     chaosActiveMods: [],   // keys of the mods Chaos Mode currently has switched on
@@ -114,8 +116,16 @@
   const SAVE_KEY = "2048modlab_savegame";
   let restoringSave = false; // true while a save is being applied; guards against re-saving mid-restore
 
+  // Copies a tile, carrying along its Offset roll (off: -1, 0 or +1) if it has one.
+  function copyCell(cell){
+    if (!cell) return null;
+    const c = { id: cell.id, value: cell.value };
+    if (typeof cell.off === "number") c.off = cell.off;
+    return c;
+  }
+
   function serializeBoard(grid){
-    return grid.map(row => row.map(cell => cell ? { id: cell.id, value: cell.value } : null));
+    return grid.map(row => row.map(cell => copyCell(cell)));
   }
 
   function snapshotState(){
@@ -157,7 +167,7 @@
 
     restoringSave = true;
 
-    state.board = data.board.map(row => row.map(cell => cell ? { id: cell.id, value: cell.value } : null));
+    state.board = data.board.map(row => row.map(cell => copyCell(cell)));
     state.magicCounter = Array.isArray(data.magicCounter) ? data.magicCounter : emptyGrid(0);
     state.score = typeof data.score === "number" ? data.score : 0;
     if (typeof data.best === "number") state.best = data.best;
@@ -481,7 +491,47 @@
   }
 
   function cloneBoard(g){
-    return g.map(row => row.map(cell => cell ? { id: cell.id, value: cell.value } : null));
+    return g.map(row => row.map(cell => copyCell(cell)));
+  }
+
+  // ---------- Offset mod ----------
+  // Each tile carries a hidden `off` of -1, 0 or +1: it is DISPLAYED as
+  // value * 2^off. Purely cosmetic - merging, scoring and every other mod
+  // still use the real value. The roll is redone whenever a tile spawns or
+  // is the result of a merge.
+  //   - A 2 is never shown as a 1, and 131072+ is never shown one step up.
+  //   - Freshly spawned 2s and 4s are only ever shown as a 2 or a 4.
+  function rollOffset(value, isSpawn){
+    if (!(value >= 2)) return 0;               // obstacle / magic sentinels
+    let opts = [-1, 0, 1];
+    if (isSpawn && value === 2) opts = [0, 1];
+    else if (isSpawn && value === 4) opts = [-1, 0];
+    else if (value === 2) opts = [0, 1];
+    else if (value >= 131072) opts = [-1, 0];
+    return opts[Math.floor(Math.random() * opts.length)];
+  }
+
+  // Called wherever a tile is created by a merge.
+  function setMergeOffset(cell){
+    if (state.mods.offset) cell.off = rollOffset(cell.value, false);
+    else delete cell.off;
+  }
+
+  // Called for the tiles a spawn just put at these flat (r*SIZE+c) indices.
+  function applySpawnOffsets(locs){
+    if (!state.mods.offset) return;
+    (locs || []).forEach(loc => {
+      const cell = state.board[Math.floor(loc / SIZE)][loc % SIZE];
+      if (cell) cell.off = rollOffset(cell.value, true);
+    });
+  }
+
+  // The number a tile should be drawn as. Tiles without a roll yet (older
+  // saves, Chaos Mode switching Offset in mid-game, setBoard) get one lazily.
+  function displayValue(cell){
+    if (!cell || !state.mods.offset || !(cell.value >= 2)) return cell ? cell.value : 0;
+    if (typeof cell.off !== "number") cell.off = rollOffset(cell.value, false);
+    return cell.off < 0 ? cell.value / 2 : (cell.off > 0 ? cell.value * 2 : cell.value);
   }
 
   // ---------- Expert mod: adversarial spawn engine ----------
@@ -534,6 +584,7 @@
     const s1 = randomSpawn();
     const s2 = randomSpawn();
     state.spawnLocs = [s1, s2].filter(x => x !== null);
+    applySpawnOffsets(state.spawnLocs);
 
     if (state.mods.blocked) randomSpawnBlock();
 
@@ -641,6 +692,7 @@
       const preMergeValue = b[row][col].value;
       state.lastMerges.push({ consumedId: b[row][col].id, survivorId: b[row][col-1].id });
       b[row][col-1].value *= 2;
+      setMergeOffset(b[row][col-1]);
       b[row][col] = null;
       merged[row][col-1] = 1;
       state.score += b[row][col-1].value;
@@ -681,6 +733,7 @@
         // were originally touching (no gap between them).
         state.lastMerges.push({ consumedId: cell.id, survivorId: prev.id });
         newRow[writeIndex-1] = { id: prev.id, value: prev.value * 2 };
+        setMergeOffset(newRow[writeIndex-1]);
         state.score += newRow[writeIndex-1].value;
         mergeValues.push(newRow[writeIndex-1].value);
         lastMerged = true;
@@ -900,8 +953,9 @@
         if (prev && prev.row === r && prev.col === c){
           prev.streak += 1;
           prev.value = maxVal;
+          prev.id = id;
         } else {
-          state.extrovertTracker[id] = { row:r, col:c, streak:1, value:maxVal };
+          state.extrovertTracker[id] = { id:id, row:r, col:c, streak:1, value:maxVal };
         }
 
         if (
@@ -1175,6 +1229,7 @@
       }
     }
 
+    applySpawnOffsets(justSpawned);
     return justSpawned;
   }
 
@@ -1481,8 +1536,9 @@
     // the isMagic branch below. Writing plain text here first would wipe
     // out that canvas/label on every re-render, since el.textContent
     // clears all child nodes -- including ones already correctly built.)
+    const shownValue = displayValue(cellData);
     if (!isMagic){
-      const text = String(cellData.value);
+      const text = String(shownValue);
       el.textContent = text;
 
       // 3. Define font size calculation
@@ -1527,9 +1583,9 @@
       // (sized to actually fit "VERY ANNOYING BLOCK!" inside the tile) applies.
       el.style.fontSize = "";
     } else {
-      const idx = cellData.value >= 131072 ? MAX_TILE_IDX : Math.log2(cellData.value);
+      const idx = shownValue >= 131072 ? MAX_TILE_IDX : Math.log2(shownValue);
       const tileValue = TILE_KEYS[idx - 1];
-      const displayText = (currentTileText[tileValue]) || String(cellData.value);
+      const displayText = (currentTileText[tileValue]) || String(shownValue);
       el.style.background = TILE_BG[idx];
       el.style.color = TILE_FG[idx];
       el.style.boxShadow = `inset 0 0 0 2px ${TILE_OUTLINE[idx]}, 0 0 14px 3px ${TILE_SHADOW[idx]}`;
@@ -1877,10 +1933,11 @@
         } else if (cell.value === 1) {
           html += `<div class="mini-cell mini-block">&#9632;</div>`;
         } else {
-          const idx = cell.value >= 131072 ? MAX_TILE_IDX : Math.log2(cell.value);
+          const shown = displayValue(cell);
+          const idx = shown >= 131072 ? MAX_TILE_IDX : Math.log2(shown);
           const bg = TILE_BG[idx] || "var(--bg0)";
           const fg = TILE_FG[idx] || "var(--fg2)";
-          html += `<div class="mini-cell" style="background:${bg}; color:${fg};">${cell.value}</div>`;
+          html += `<div class="mini-cell" style="background:${bg}; color:${fg};">${shown}</div>`;
         }
       }
     }
@@ -1971,11 +2028,18 @@
         const countText = remaining === 0 ? "next move!" : `${remaining} move${remaining === 1 ? "" : "s"}`;
         
         // Add logic to get the correct colors based on the tile value
-        const idx = entry.value >= 131072 ? MAX_TILE_IDX : Math.log2(entry.value);
+        let shownVal = entry.value;
+        if (state.mods.offset){
+          for (let r=0;r<SIZE;r++) for (let c=0;c<SIZE;c++){
+            const cell = state.board[r][c];
+            if (cell && cell.id === Number(entry.id)) shownVal = displayValue(cell);
+          }
+        }
+        const idx = shownVal >= 131072 ? MAX_TILE_IDX : Math.log2(shownVal);
         const style = `background: ${TILE_BG[idx]}; color: ${TILE_FG[idx]};`;
 
         return `<div class="extrovert-item" style="${style}">
-                  <span class="ext-value">${entry.value}</span>
+                  <span class="ext-value">${shownVal}</span>
                   <span class="ext-loc">R${rowLabel}C${colLabel}</span>
                   <span class="ext-count">${countText}</span>
                 </div>`;
