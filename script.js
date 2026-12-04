@@ -1643,10 +1643,9 @@
         el._fadeAnim.cancel();
         el._fadeAnim = null;
       }
-      if (el._fadeSwap){
-        const sw = el._fadeSwap;
-        el._fadeSwap = null;
-        sw();
+      if (el._fadeGhost){
+        el._fadeGhost.remove();
+        el._fadeGhost = null;
       }
       el.style.transition = "none"; // cancels any running slide transition
     }
@@ -1661,22 +1660,37 @@
     void tilesLayerEl.offsetWidth; // commit the snap before the next render
   }
 
-  // Fades a tile out, swaps its content (new displayed value / colors) while
-  // it is invisible, then fades it back in. Used by Offset when its display
-  // changes without the tile itself changing (Chaos Mode toggling Offset, or
-  // the post-loss eye button revealing the real values).
+  // Crossfades a tile straight from its old displayed value to its new one
+  // (no empty cell in between): the tile is restyled immediately, and a
+  // "ghost" copy of its OLD look is laid over it and faded out, revealing the
+  // new look underneath. Used by Offset when its display changes without the
+  // tile itself changing (Chaos Mode toggling Offset, or the eye button).
   function fadeSwapTile(el, swapFn){
-    el._fadeSwap = swapFn;
-    el._fadeAnim = el.animate([{ opacity: 1 }, { opacity: 0 }],
+    const cs = getComputedStyle(el);
+    const old = {
+      text: el.textContent, bg: cs.backgroundColor, color: cs.color,
+      shadow: cs.boxShadow, size: cs.fontSize, text_shadow: cs.textShadow
+    };
+    swapFn();
+    const ghost = document.createElement("div");
+    ghost.textContent = old.text;
+    Object.assign(ghost.style, {
+      position: "absolute", top: "0", left: "0", right: "0", bottom: "0",
+      display: "flex", alignItems: "center", justifyContent: "center",
+      boxSizing: "border-box", padding: "10px", textAlign: "center",
+      wordBreak: "break-word", lineHeight: "1.2", borderRadius: "inherit",
+      pointerEvents: "none", fontFamily: "inherit", fontWeight: "inherit",
+      background: old.bg, color: old.color, boxShadow: old.shadow,
+      fontSize: old.size, textShadow: old.text_shadow
+    });
+    el.appendChild(ghost);
+    el._fadeGhost = ghost;
+    el._fadeAnim = ghost.animate([{ opacity: 1 }, { opacity: 0 }],
       { duration: OFFSET_FADE_MS, easing: "ease", fill: "forwards" });
     el._fadeAnim.onfinish = () => {
-      el._fadeAnim.cancel(); // drop the forwards-fill so the fade-in isn't overridden
-      const sw = el._fadeSwap;
-      el._fadeSwap = null;
-      if (sw) sw();
-      el._fadeAnim = el.animate([{ opacity: 0 }, { opacity: 1 }],
-        { duration: OFFSET_FADE_MS, easing: "ease" });
-      el._fadeAnim.onfinish = () => { el._fadeAnim = null; };
+      ghost.remove();
+      el._fadeGhost = null;
+      el._fadeAnim = null;
     };
   }
 
