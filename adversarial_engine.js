@@ -22,7 +22,7 @@
   // exactly as before.
   function createAdversarialEngine(deps){
     const {
-      SIZE,             // board dimension (4)
+      SIZE,             // board dimension (3 or 4)
       state,            // shared mutable game state (state.mods, state.board)
       currentSpawnProbs,// () => { values, probs } for the live spawn distribution
       shyFilterCells,   // (cells, direction) => cells allowed under Shy
@@ -165,12 +165,16 @@
       return { board: nb, score: res.score, moved: res.moved };
     }
 
-    const SNAKE_WEIGHTS = [
-      65536, 32768, 16384, 8192,
-        512,  1024,  2048, 4096,
-        256,   128,    64,   32,
-          2,     4,     8,   16
-    ];
+    // Snake-order weights: the biggest weight sits in the top-left, then the
+    // path winds back and forth row by row (2^(N*N - k) at step k). For 4x4
+    // this is exactly 65536 ... 2.
+    const SNAKE_WEIGHTS = new Array(SIZE*SIZE).fill(0);
+    for (let r=0;r<SIZE;r++){
+      for (let k=0;k<SIZE;k++){
+        const c = (r % 2 === 0) ? k : SIZE-1-k;
+        SNAKE_WEIGHTS[r*SIZE + c] = Math.pow(2, SIZE*SIZE - (r*SIZE + k));
+      }
+    }
 
     function snakeScore(b){
       let s = 0;
@@ -410,7 +414,7 @@
       sc += p.block;
       sc += (snakeScore(b) - snakeScore(tmp)) * 0.01;
       sc += (monotonicityScore(b) - monotonicityScore(tmp)) * 100;
-      sc += (16 - emptySpaceScore(tmp)) * 500;
+      sc += (SIZE*SIZE - emptySpaceScore(tmp)) * 500;
       return sc;
     }
 

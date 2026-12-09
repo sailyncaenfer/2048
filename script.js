@@ -1,7 +1,12 @@
 (function(){
   "use strict";
 
-  const SIZE = 4;
+  const BOARD_SIZE_KEY = "2048modlab_boardsize";
+  let SIZE = 4; // 4 (classic) or 3 (mini board); restored from localStorage just below
+  try {
+    const savedSize = parseInt(localStorage.getItem(BOARD_SIZE_KEY), 10);
+    if (savedSize === 3 || savedSize === 4) SIZE = savedSize;
+  } catch(e) {}
   const GAP = 10; // must match the grid-gap used for .board in style.css
   const DIR = { LEFT:0, DOWN:1, RIGHT:2, UP:3 };
 
@@ -44,7 +49,8 @@
     { key:"impatient",  name:"Impatient", abbr:"IM", accent:"rgb(255, 193, 7)",
       desc:"New tiles spawn before your move is performed, instead of after." },
     { key:"extrovert",  name:"Extrovert", abbr:"XT", accent:"rgb(255, 140, 66)",
-      desc:"If the biggest tile sits in the same spot for 7 moves, it swaps with the tile in a fixed spot toward the center." },
+      desc:"If the biggest tile sits in the same spot for 7 moves, it swaps with the tile in a fixed spot toward the center.",
+      desc3:"If the biggest tile sits in the same spot for 7 moves, it teleports to the center of the board, swapping with whatever is there." },
     { key:"drunk",      name:"Drunk",     abbr:"DR", accent:"rgb(66, 133, 244)",
       desc:"You can't move in the same direction twice in a row." },
     { key:"doubledown", name:"Double Down", abbr:"DD", accent:"#38ff6d",
@@ -71,6 +77,10 @@
       if (MOD_INCOMPATIBILITIES[otherKey]) MOD_INCOMPATIBILITIES[otherKey].add(m.key);
     });
   });
+
+  // The description to show for a mod on the current board size (a mod can
+  // define desc3 to word itself differently on the 3x3 board).
+  function modDesc(m){ return (SIZE === 3 && m.desc3) ? m.desc3 : m.desc; }
 
   let nextTileId = 1;
 
@@ -130,6 +140,7 @@
 
   function snapshotState(){
     return {
+      size: SIZE,
       board: serializeBoard(state.board),
       magicCounter: state.magicCounter,
       score: state.score,
@@ -167,6 +178,10 @@
 
     restoringSave = true;
     revealReal = false;
+
+    // Saves made before the 3x3 option existed carry no size, and were 4x4.
+    const snapSize = data.size === 3 ? 3 : 4;
+    if (snapSize !== SIZE) applyBoardSize(snapSize, true);
 
     state.board = data.board.map(row => row.map(cell => copyCell(cell)));
     state.magicCounter = Array.isArray(data.magicCounter) ? data.magicCounter : emptyGrid(0);
@@ -397,14 +412,15 @@
   // ---------- helpers ----------
 
   function getBestScoreKey() {
-    if (state.chaosMode) return "2048modlab_best_chaos_lvl" + state.chaosLevel;
+    const sizeTag = SIZE === 3 ? "_3x3" : ""; // 4x4 keeps the original keys so old scores survive
+    if (state.chaosMode) return "2048modlab_best_chaos_lvl" + state.chaosLevel + sizeTag;
 
     const active = MODS
     .filter(mod => state.mods[mod.key])
     .map(mod => mod.key)
     .sort();            // ensures order doesn't matter
 
-    return "2048modlab_best_" + active.join("_");
+    return "2048modlab_best_" + active.join("_") + sizeTag;
   }
 
   function emptyGrid(fill){ return Array.from({length:SIZE}, () => Array(SIZE).fill(fill)); }
@@ -549,15 +565,20 @@
   // helpers -- so those are handed in as dependencies, and what comes back
   // is the same expertSpawn(direction) function this file used to define
   // inline.
-  const { expertSpawn } = createAdversarialEngine({
-    SIZE,
-    state,
-    currentSpawnProbs,
-    shyFilterCells,
-    emptyCells,
-    recordSpawnStat,
-    consumeTileId: () => nextTileId++
-  });
+  // Built for a specific SIZE, so applyBoardSize() rebuilds it on a size change.
+  let expertSpawn;
+  function buildExpertEngine(){
+    ({ expertSpawn } = createAdversarialEngine({
+      SIZE,
+      state,
+      currentSpawnProbs,
+      shyFilterCells,
+      emptyCells,
+      recordSpawnStat,
+      consumeTileId: () => nextTileId++
+    }));
+  }
+  buildExpertEngine();
 
 
   // ---------- game setup ----------
@@ -718,8 +739,8 @@
   // doesn't disqualify the merge. A tile that already merged this move can't
   // merge again (no chains). Ported from 2048_touch.c's merge_row_left().
   function mergeRowTouchLeft(row, magicRow, mergeValues){
-    const newRow = [null, null, null, null];
-    const newMagic = [0, 0, 0, 0];
+    const newRow = Array(SIZE).fill(null);
+    const newMagic = Array(SIZE).fill(0);
     let writeIndex = 0;
     let lastOrigCol = -2;   // original column of the tile now at newRow[writeIndex-1]
     let lastMerged = false; // whether that tile already merged this move
@@ -785,7 +806,7 @@
       }
     }
 
-    rotateTimes((SIZE - direction) % SIZE);
+    rotateTimes((4 - direction) % 4);
     return mergeValues;
   }
 
@@ -843,12 +864,20 @@
   // outer cells each belong to one of the four corner "cliques" (the corner
   // plus its two orthogonal neighbors) and map to the center cell on the
   // opposite side of the board, mirrored through the middle.
-  const EXTROVERT_TARGET = [
-    [[2,2],[2,2],[2,1],[2,1]],
-    [[2,2],[1,1],[1,2],[2,1]],
-    [[1,2],[2,1],[2,2],[1,1]],
-    [[1,2],[1,2],[1,1],[1,1]]
-  ];
+  const EXTROVERT_TARGETS = {
+    4: [
+      [[2,2],[2,2],[2,1],[2,1]],
+      [[2,2],[1,1],[1,2],[2,1]],
+      [[1,2],[2,1],[2,2],[1,1]],
+      [[1,2],[1,2],[1,1],[1,1]]
+    ],
+    // 3x3: there's only one center cell, so every tile's home is that cell.
+    3: [
+      [[1,1],[1,1],[1,1]],
+      [[1,1],[1,1],[1,1]],
+      [[1,1],[1,1],[1,1]]
+    ]
+  };
   const EXTROVERT_STREAK_NEEDED = 8;
 
   // Extrovert's position tracking runs whenever the mod itself is on, and
@@ -945,11 +974,10 @@
 
     for (let r=0;r<SIZE;r++){
       for (let c=0;c<SIZE;c++){
-        // --- ADD THIS CHECK ---
-        // Skip tracking if the tile is in one of the center cells:
-        // (1,1), (1,2), (2,1), or (2,2)
-        if ((r === 1 || r === 2) && (c === 1 || c === 2)) continue;
-        // ----------------------
+        // Skip tracking a tile that's already on its home cell (the four
+        // center cells on 4x4, the single center cell on 3x3).
+        const home = EXTROVERT_TARGETS[SIZE][r][c];
+        if (home[0] === r && home[1] === c) continue;
 
         const cell = state.board[r][c];
         if (!cell || cell.value !== maxVal) continue;
@@ -970,7 +998,7 @@
             extrovertIsActive() &&
             state.extrovertTracker[id].streak >= EXTROVERT_STREAK_NEEDED
         ){
-          const [tr, tc] = EXTROVERT_TARGET[r][c];
+          const [tr, tc] = EXTROVERT_TARGETS[SIZE][r][c];
           delete state.extrovertTracker[id];
 
           if (tr !== r || tc !== c){
@@ -1429,17 +1457,37 @@
     [DIR.RIGHT]: document.getElementById("tapZoneRight"),
   };
 
-  // static empty cell backgrounds, built once
-  for (let i=0;i<16;i++){
-    const d = document.createElement("div");
-    d.className = "cell-bg";
-    cellGridEl.appendChild(d);
+  // static empty cell backgrounds, rebuilt whenever the board size changes
+  function buildCellBackgrounds(){
+    cellGridEl.innerHTML = "";
+    for (let i=0;i<SIZE*SIZE;i++){
+      const d = document.createElement("div");
+      d.className = "cell-bg";
+      cellGridEl.appendChild(d);
+    }
+    document.documentElement.style.setProperty("--n", String(SIZE));
   }
+  buildCellBackgrounds();
 
   // persistent DOM tile elements keyed by tile id, so CSS transitions can
   // animate a tile moving between renders instead of it being torn down
   // and rebuilt from scratch every time.
   const tileEls = new Map();
+
+  // Switches the live board dimension (3 or 4): resizes the grid, rebuilds the
+  // Expert engine for the new size and forces a re-layout. It does NOT touch
+  // the game itself; callers either start a new game or load a matching save.
+  function applyBoardSize(n, fromSave){
+    SIZE = (n === 3) ? 3 : 4;
+    try { localStorage.setItem(BOARD_SIZE_KEY, String(SIZE)); } catch(e) {}
+    lastLayoutKey = "";
+    buildCellBackgrounds();
+    buildExpertEngine();
+    tilesLayerEl.innerHTML = "";
+    tileEls.clear();
+    if (typeof syncBoardSizeButtons === "function") syncBoardSizeButtons();
+    if (!fromSave && typeof renderModDescPanel === "function") renderModDescPanel();
+  }
 
   // ---------- magic tile TV-static animation ----------
   // Each magic tile gets its own <canvas> driving a noise effect (per-pixel
@@ -2412,6 +2460,22 @@
     });
   });
 
+  // ---------- board size button ----------
+  // Sits left of "Mods & Settings"; each tap flips between 4x4 and 3x3 and
+  // starts a new game. Best scores are kept separately per size.
+  const boardSizeBtn = document.getElementById("boardSizeBtn");
+
+  function syncBoardSizeButtons(){
+    boardSizeBtn.textContent = SIZE + " \u00d7 " + SIZE;
+  }
+
+  boardSizeBtn.addEventListener("click", () => {
+    applyBoardSize(SIZE === 4 ? 3 : 4);
+    loadBestScore();
+    newGame();
+    boardSizeBtn.blur();
+  });
+
   // ---------- theme setting ----------
   const themeSegment = document.getElementById("themeSegment");
 
@@ -2754,7 +2818,7 @@
     if (state.chaosMode){
       const activeMods = MODS.filter(m => state.chaosActiveMods.includes(m.key));
       modDescPanelEl.innerHTML = `<div class="mod-desc-item chaos-desc"><b>Chaos Mode:</b> keeping ${state.chaosLevel} mod${state.chaosLevel === 1 ? "" : "s"} active at once, each with a 10% chance per move to swap to a different random mod. Type "chaos" again to turn it off.</div>` +
-        activeMods.map(m => `<div class="mod-desc-item"><b>${m.name}:</b> ${m.desc}</div>`).join("");
+        activeMods.map(m => `<div class="mod-desc-item"><b>${m.name}:</b> ${modDesc(m)}</div>`).join("");
       return;
     }
     const active = MODS.filter(m => state.mods[m.key]);
@@ -2763,15 +2827,15 @@
       return;
     }
     modDescPanelEl.innerHTML = active
-      .map(m => `<div class="mod-desc-item"><b>${m.name}:</b> ${m.desc}</div>`)
+      .map(m => `<div class="mod-desc-item"><b>${m.name}:</b> ${modDesc(m)}</div>`)
       .join("");
   }
 
   window.setBoard = function(values) {
     let id = 1;
 
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
         const v = values[r][c];
 
         if (v === 0 || v === null) {
@@ -2817,6 +2881,7 @@
   // ---------- boot ----------
   syncModCards();
   syncAnimButtons();
+  syncBoardSizeButtons();
   syncThemeButtons();
   syncTapControlsButtons();
   syncTapZones();

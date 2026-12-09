@@ -305,6 +305,31 @@ header.title p {
   line-height: 1;
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.size-btn {
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--accent-text);
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.3px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease;
+}
+
+.size-btn:hover {
+  background: var(--accent-tint);
+  border-color: rgb(150, 132, 108);
+}
+
 .settings-btn {
   display: inline-flex;
   align-items: center;
@@ -645,8 +670,8 @@ button.pill.secondary.active {
   position: absolute;
   inset: 12px; /* identical box to .tiles-layer */
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--n, 4), minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1125,8 +1150,8 @@ button.pill.secondary.active {
 
 .mini-board {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--n, 4), minmax(0, 1fr));
   gap: 4px;
   width: 148px;
   aspect-ratio: 1 / 1;
